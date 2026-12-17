@@ -66,6 +66,24 @@ next     : If the server unpickles this input, it's RCE. Confirm the sink deseri
 | **Ruby Marshal** | `0x0408` magic | symbol/class names (heuristic) | known gadget classes (Gem::*, ActiveSupport, ERB) |
 | **node-serialize** | `_$$ND_FUNC$$_` marker | embedded function | `unserialize()` executes the IIFE |
 
+## ASP.NET ViewState assessment
+
+ViewState is only RCE when the MAC is off or you know the `machineKey`, so crumble
+focuses there. For a `__VIEWSTATE` blob it:
+
+- detects **encryption** (`__VIEWSTATEENCRYPTED`, or `--encrypted`) → MEDIUM, because
+  you need the key before anything else;
+- scans for an **embedded BinaryFormatter** graph inside the ViewState → CRITICAL;
+- lists the **candidate trailing MAC bytes** for each HMAC size (SHA1=20, SHA256=32,
+  SHA384=48, SHA512=64, MD5=16) — only one is real, and only if MAC is on;
+- tells you the **differential test** to settle it: flip the last byte and resend —
+  `Validation of viewstate MAC failed` (HTTP 500) means MAC on; a normal render means
+  MAC off (your opening).
+
+Pass `--generator <value>` with the `__VIEWSTATEGENERATOR` field; it's needed (with a
+recovered key) to forge a signed ViewState. crumble stops at assessment — the forging
+step is deliberately out of scope.
+
 ## Severity ladder
 
 `none → low → medium → high → critical`. A verdict reflects what the blob *is* plus

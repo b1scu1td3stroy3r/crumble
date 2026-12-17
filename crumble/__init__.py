@@ -12,7 +12,7 @@ Part of the Biscuit family. Companion to crumbtrail (which flags the sink;
 crumble triages the blob you pulled out of it).
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = ["normalize", "detect", "analyze", "triage"]
 
 from .detect import normalize, detect

@@ -22,6 +22,7 @@ class Analysis:
     classes: list[str] = field(default_factory=list)      # class / callable names seen
     danger: list[str] = field(default_factory=list)       # exploitability signals
     notes: list[str] = field(default_factory=list)
+    details: dict = field(default_factory=dict)           # structured extras (e.g. ViewState MAC)
     code_exec_capable: bool = False
     truncated: bool = False
 
@@ -211,9 +212,12 @@ def analyze_java(data: bytes) -> Analysis:
 # .NET — ViewState (LosFormatter) and BinaryFormatter.
 # ---------------------------------------------------------------------------
 _NET_TYPE = re.compile(rb"[A-Za-z0-9_.+`]{3,}(?:, [A-Za-z0-9_.]+(?:, Version=[\d.]+)?)?")
+_BF_HEADER = b"\x00\x01\x00\x00\x00\xff\xff\xff\xff"
+# HMAC output sizes → the algorithm EnableViewStateMac would be using.
+_MAC_SIZES = {16: "HMAC-MD5", 20: "HMAC-SHA1", 32: "HMAC-SHA256", 48: "HMAC-SHA384", 64: "HMAC-SHA512"}
 
 
-def analyze_dotnet(data: bytes, fmt: str, generator: str | None = None) -> Analysis:
+def analyze_dotnet(data: bytes, fmt: str, generator: str | None = None, encrypted: bool = False) -> Analysis:
     a = Analysis(format=fmt)
     text = data.decode("latin-1", "replace")
     types = []
@@ -223,19 +227,51 @@ def analyze_dotnet(data: bytes, fmt: str, generator: str | None = None) -> Analy
             types.append(t)
     a.classes = list(dict.fromkeys(types))[:40]
 
-    if fmt == "dotnet-binaryformatter" or data[:5] == b"\x00\x01\x00\x00\x00":
+    embedded_bf = _BF_HEADER in data or data[:5] == b"\x00\x01\x00\x00\x00"
+
+    if fmt == "dotnet-binaryformatter":
         a.danger.append("BinaryFormatter stream — gadget-rich (TypeConfuseDelegate etc.) if fed untrusted input")
         a.code_exec_capable = True
         a.summary = f"BinaryFormatter; {len(a.classes)} type reference(s)"
+        return a
+
+    # --- ViewState (LosFormatter / ObjectStateFormatter) ---
+    a.summary = f"ViewState/LosFormatter; {len(a.classes)} type reference(s)"
+
+    if encrypted:
+        a.details["encrypted"] = True
+        a.notes.append("ViewState is encrypted (__VIEWSTATEENCRYPTED / --encrypted): the payload is AES-protected, "
+                       "so you need the machineKey decryption key before MAC or gadgets are even reachable.")
+
+    if embedded_bf:
+        a.details["embedded_binaryformatter"] = True
+        a.danger.append("embedded BinaryFormatter graph inside ViewState — direct gadget surface if MAC/encryption are weak")
+        a.code_exec_capable = True
+
+    if "LosFormatter" in text or any("System.Web" in t for t in a.classes):
+        a.danger.append("LosFormatter type graph present — ViewState deserialisation surface")
+
+    # MAC assessment: present the candidate trailing HMAC bytes per algorithm, since
+    # which (if any) is real can't be proven from the blob alone.
+    cands = {algo: data[-n:].hex() for n, algo in _MAC_SIZES.items() if len(data) > n + 4}
+    a.details["mac_candidates"] = cands
+    if generator:
+        a.details["generator"] = generator
+
+    a.notes.append(
+        "MAC presence can't be proven from the blob alone. If EnableViewStateMac is ON, the final "
+        "20 / 32 / 48 / 64 bytes are the HMAC (SHA1 / SHA256 / SHA384 / SHA512) over the payload. "
+        "Confirm with a differential test: flip the LAST byte and resend — MAC on => "
+        "'Validation of viewstate MAC failed' (HTTP 500); MAC off => the page still renders. "
+        "MAC off (or a known/leaked machineKey) is the RCE precondition here."
+    )
+    if generator:
+        a.notes.append(
+            f"__VIEWSTATEGENERATOR={generator}: combined with a recovered machineKey this lets you forge a "
+            "validly-signed ViewState — that forging/exploitation step is outside crumble (viewgen / ysoserial.net)."
+        )
     else:
-        a.summary = f"ViewState/LosFormatter; {len(a.classes)} type reference(s)"
-        # MAC reasoning — honest about uncertainty
-        if generator:
-            a.notes.append(f"__VIEWSTATEGENERATOR={generator} supplied — pair with a leaked machineKey to assess signing")
-        a.notes.append("MAC can't be proven from the blob alone; unprotected ViewState (EnableViewStateMac off / "
-                        "known machineKey) is the RCE condition — verify server-side")
-        if "LosFormatter" in text or any("System.Web" in t for t in a.classes):
-            a.danger.append("LosFormatter type graph present — ViewState deserialisation surface")
+        a.notes.append("Tip: capture __VIEWSTATEGENERATOR too and pass --generator; it's needed to forge once you have a key.")
     return a
 
 
@@ -278,7 +314,7 @@ def analyze_node(data: bytes) -> Analysis:
 # ---------------------------------------------------------------------------
 # dispatch
 # ---------------------------------------------------------------------------
-def analyze(fmt: str, norm: Normalized, *, generator: str | None = None) -> Analysis:
+def analyze(fmt: str, norm: Normalized, *, generator: str | None = None, encrypted: bool = False) -> Analysis:
     data = norm.data
     if fmt == "pickle":
         return analyze_pickle(data)
@@ -287,7 +323,7 @@ def analyze(fmt: str, norm: Normalized, *, generator: str | None = None) -> Anal
     if fmt == "java":
         return analyze_java(data)
     if fmt in ("dotnet-viewstate", "dotnet-binaryformatter"):
-        return analyze_dotnet(data, fmt, generator=generator)
+        return analyze_dotnet(data, fmt, generator=generator, encrypted=encrypted)
     if fmt == "ruby-marshal":
         return analyze_ruby(data)
     if fmt == "node-serialize":

@@ -54,6 +54,11 @@ def _print_report(norm, fmt, conf, reason, analysis, verdict, no_colour: bool) -
         print(f"{c(_BOLD)}danger{c(_RESET)}   :")
         for d in analysis.danger:
             print(f"    {c(_SEV_COLOUR['critical'])}![{c(_RESET)} {d}")
+    macs = analysis.details.get("mac_candidates")
+    if macs:
+        print(f"MAC?     : {c(_DIM)}candidate trailing HMAC bytes (only one is real, iff MAC is on):{c(_RESET)}")
+        for algo, hexv in macs.items():
+            print(f"    {algo:<12} …{hexv[-24:]}")
     for n in analysis.notes:
         print(f"note     : {c(_DIM)}{n}{c(_RESET)}")
 
@@ -67,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("blob", nargs="?", help="the blob, or '-' / omit to read stdin")
     p.add_argument("--file", help="read the blob from a file")
     p.add_argument("--generator", help="ASP.NET __VIEWSTATEGENERATOR value, if you have it")
+    p.add_argument("--encrypted", action="store_true", help="treat ViewState as encrypted (__VIEWSTATEENCRYPTED present)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--no-colour", action="store_true", help="disable ANSI colour")
     args = p.parse_args(argv)
@@ -77,7 +83,8 @@ def main(argv: list[str] | None = None) -> int:
 
     norm = normalize(blob)
     fmt, conf, reason = detect(norm)
-    analysis = analyze(fmt, norm, generator=args.generator)
+    encrypted = args.encrypted or ("__VIEWSTATEENCRYPTED" in blob)
+    analysis = analyze(fmt, norm, generator=args.generator, encrypted=encrypted)
     verdict = triage(analysis)
 
     if args.json:
@@ -85,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
             "encoding": norm.layers, "bytes": len(norm.data),
             "format": fmt, "confidence": conf, "reason": reason,
             "summary": analysis.summary, "classes": analysis.classes,
-            "danger": analysis.danger, "notes": analysis.notes,
+            "danger": analysis.danger, "notes": analysis.notes, "details": analysis.details,
             "code_exec_capable": analysis.code_exec_capable, "truncated": analysis.truncated,
             "verdict": {"severity": verdict.severity, "headline": verdict.headline,
                         "next_step": verdict.next_step},

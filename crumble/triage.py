@@ -53,8 +53,15 @@ def triage(a: Analysis) -> Verdict:
                        "If an endpoint BinaryFormatter.Deserialize()s this, it's RCE. Confirm the sink.")
 
     if a.format == "dotnet-viewstate":
+        if a.details.get("encrypted"):
+            return Verdict(MEDIUM, "Encrypted ASP.NET ViewState — blocked until you have the machineKey.",
+                           "Recover the machineKey (web.config leak, source, default/sample keys); encryption stops you without it.")
+        if a.details.get("embedded_binaryformatter"):
+            return Verdict(CRITICAL, "ViewState embedding a BinaryFormatter graph.",
+                           "If MAC is off or the machineKey is known, this is RCE. Run the differential MAC test (flip last byte).")
         return Verdict(HIGH, "ASP.NET ViewState — RCE iff MAC is off or the machineKey is known.",
-                       "Check EnableViewStateMac and hunt a leaked machineKey; that's the whole bug here.")
+                       "Differential-test EnableViewStateMac (flip the last byte, resend) and hunt a leaked machineKey. "
+                       "crumble lists the candidate MAC bytes to check against.")
 
     if a.format == "php":
         if a.danger:
