@@ -1,0 +1,15 @@
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# local
+*.log
+_devtest*.py
+captures/
+*.blob
+
+# os / editor
+.DS_Store
+*.swp
