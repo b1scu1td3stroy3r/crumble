@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/pyodide@314.0.8/ 'wasm-unsafe-eval'; connect-src 'self' https://cdn.jsdelivr.net/npm/pyodide@314.0.8/; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>crumble: is this serialised blob dangerous?</title>
+  <meta name="description" content="Paste a serialised blob from Python, Java, PHP, .NET, Ruby or Node and find out what it is and how worried to be. Runs in your browser and never executes the blob.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🍪%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="web/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/pyodide@314.0.8/pyodide.js" integrity="sha384-0Tw0jFeRF+UzB1HbzjzDi5ZNMyMclQPHmYkEquv9V+lAj/rZBHxu1c35Uq28kDPo" crossorigin="anonymous" defer></script>
+  <script src="web/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>crumble</h1>
+      <p class="lead">Paste a serialised blob. Find out what it is and how worried to be.</p>
+    </header>
+
+    <form id="form">
+      <label for="blob">Blob <span>base64, hex, URL-encoded or raw</span></label>
+      <textarea id="blob" rows="6" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="gASV… or rO0AB… or O:4:&quot;User&quot;…"></textarea>
+      <div class="samples" id="samples"><span>Try one:</span></div>
+      <button id="go" type="submit" disabled>Loading Python…</button>
+      <p id="status" role="status"></p>
+    </form>
+
+    <section id="result" aria-live="polite" hidden></section>
+
+    <footer>
+      <p><strong>Your blob stays in this tab.</strong> This page runs crumble's own Python code in your browser. It reads the blob's structure and never deserialises it.</p>
+      <p>Only test systems you're authorised to test. <a href="https://github.com/b1scu1td3stroy3r/crumble">Source and command-line version</a> · made by <a href="https://github.com/b1scu1td3stroy3r">b1scu1td3stroy3r</a></p>
+    </footer>
+  </main>
+</body>
+</html>

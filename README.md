@@ -1,5 +1,11 @@
 # crumble
 
+[![tests](https://github.com/b1scu1td3stroy3r/crumble/actions/workflows/tests.yml/badge.svg)](https://github.com/b1scu1td3stroy3r/crumble/actions/workflows/tests.yml)
+
+**[Try it in your browser](https://b1scu1td3stroy3r.github.io/crumble/)**: nothing to install, and your blob stays in the tab.
+
+![crumble identifies a Python pickle that would run a shell command and rates it critical](docs/crumble.gif)
+
 Deserialisation blob triage. Part of the Biscuit family — companion to
 [crumbtrail](https://github.com/b1scu1td3stroy3r/crumbtrail) (crumbtrail flags the
 sink; crumble triages the blob you pulled out of it).
@@ -20,8 +26,13 @@ deliberate step done elsewhere.
 ## Install
 
 ```bash
+pipx install git+https://github.com/b1scu1td3stroy3r/crumble
+```
+
+Or run it straight from a clone. It's pure standard library, so there's nothing else to install:
+
+```bash
 git clone https://github.com/b1scu1td3stroy3r/crumble && cd crumble
-# pure standard library — no dependencies, no venv needed
 python -m crumble --help
 ```
 
@@ -90,6 +101,14 @@ step is deliberately out of scope.
 whether the format is unsafe by design — not a promise that your target's sink is
 reachable. crumble always nudges you to **confirm the sink** deserialises untrusted
 input, because that's the half it can't see.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests
+```
+
+One of them builds a hostile pickle and checks that crumble never runs it.
 
 ## Extending
 

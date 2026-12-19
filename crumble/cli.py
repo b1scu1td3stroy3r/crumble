@@ -27,13 +27,13 @@ _SEV_COLOUR = {
 }
 
 
-def _read_input(args) -> str:
+def _read_input(args) -> bytes:
     if args.file:
         with open(args.file, "rb") as fh:
-            return fh.read().decode("latin-1", "replace")
+            return fh.read()
     if args.blob in (None, "-"):
-        return sys.stdin.read()
-    return args.blob
+        return sys.stdin.buffer.read()
+    return args.blob.encode("utf-8", "surrogateescape")
 
 
 def _print_report(norm, fmt, conf, reason, analysis, verdict, no_colour: bool) -> None:
@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
 
     norm = normalize(blob)
     fmt, conf, reason = detect(norm)
-    encrypted = args.encrypted or ("__VIEWSTATEENCRYPTED" in blob)
+    encrypted = args.encrypted or (b"__VIEWSTATEENCRYPTED" in blob)
     analysis = analyze(fmt, norm, generator=args.generator, encrypted=encrypted)
     verdict = triage(analysis)
 

@@ -51,6 +51,8 @@ def analyze_pickle(data: bytes) -> Analysis:
     opcodes: list[str] = []
     callables: list[tuple[str, str]] = []
     pushes: list[str] = []  # recent string pushes, for STACK_GLOBAL pairing
+    memo: dict[int, str | None] = {}  # pickle reuses repeated strings via its memo
+    last: str | None = None  # value just pushed, if it was a string
     try:
         for op, arg, _pos in pickletools.genops(data):
             name = op.name
@@ -58,7 +60,21 @@ def analyze_pickle(data: bytes) -> Analysis:
             if name in _PICKLE_STRING_OPS and isinstance(arg, (str, bytes)):
                 s = arg if isinstance(arg, str) else arg.decode("latin-1", "replace")
                 pushes.append(s)
-            elif name == "GLOBAL":
+                last = s
+                continue
+            if name == "MEMOIZE":
+                memo[len(memo)] = last
+                continue
+            if name in ("PUT", "BINPUT", "LONG_BINPUT"):
+                memo[int(arg)] = last
+                continue
+            if name in ("GET", "BINGET", "LONG_BINGET"):
+                last = memo.get(int(arg))
+                if last is not None:
+                    pushes.append(last)
+                continue
+            last = None
+            if name in ("GLOBAL", "INST"):
                 a2 = (arg.replace("\n", " ") if isinstance(arg, str) else str(arg)).split()
                 callables.append((a2[0], a2[1]) if len(a2) >= 2 else (a2[0] if a2 else "?", ""))
                 pushes.clear()
@@ -88,6 +104,10 @@ def analyze_pickle(data: bytes) -> Analysis:
 # ---------------------------------------------------------------------------
 # PHP serialize() — recursive-descent over the well-defined text grammar.
 # ---------------------------------------------------------------------------
+_PHP_MAX_DEPTH = 100
+_PHP_CLASS = re.compile(r'[OC]:\d+:"([\w\\]+)"')
+
+
 def analyze_php(data: bytes) -> Analysis:
     a = Analysis(format="php")
     s = data.decode("latin-1", "replace")
@@ -96,6 +116,8 @@ def analyze_php(data: bytes) -> Analysis:
 
     def parse(i: int, depth: int = 0) -> tuple[object, int]:
         nonlocal classes
+        if depth > _PHP_MAX_DEPTH:
+            raise ValueError("nested too deeply")
         t = s[i]
         if t == "N":  # N;
             return None, i + 2
@@ -109,14 +131,31 @@ def analyze_php(data: bytes) -> Analysis:
             ln = int(s[i + 2:colon2])
             start = colon2 + 2  # skip :"
             return s[start:start + ln], start + ln + 2  # skip ";
+        if t in "rR":  # r:1;  R:1;  back-references
+            end = s.index(";", i)
+            return s[i:end], end + 1
+        if t == "E":  # E:len:"Enum:Case";
+            colon2 = s.index(":", i + 2)
+            start = colon2 + 2
+            ln = int(s[i + 2:colon2])
+            return s[start:start + ln], start + ln + 2
+        if t == "C":  # C:len:"Class":len:{custom data}
+            colon2 = s.index(":", i + 2)
+            ln = int(s[i + 2:colon2])
+            start = colon2 + 2
+            cls = s[start:start + ln]
+            classes.append(cls)
+            j = start + ln + 2
+            colon3 = s.index(":", j)
+            body = colon3 + 2
+            size = int(s[j:colon3])
+            return {"object": cls, "custom": s[body:body + size]}, body + size + 1
         if t == "a":  # a:count:{ k;v; ... }
             colon2 = s.index(":", i + 2)
             n = int(s[i + 2:colon2])
             j = colon2 + 2  # skip :{
             items = []
             for _ in range(n):
-                if depth > 60:
-                    break
                 k, j = parse(j, depth + 1)
                 v, j = parse(j, depth + 1)
                 items.append((k, v))
@@ -133,8 +172,6 @@ def analyze_php(data: bytes) -> Analysis:
             j = colon3 + 2  # skip :{
             props = []
             for _ in range(n):
-                if depth > 60:
-                    break
                 k, j = parse(j, depth + 1)
                 v, j = parse(j, depth + 1)
                 props.append((k, v))
@@ -143,9 +180,13 @@ def analyze_php(data: bytes) -> Analysis:
 
     try:
         _tree, pos = parse(0)
-    except (ValueError, IndexError):
+    except (ValueError, IndexError, RecursionError):
         a.truncated = True
+        # The tree is incomplete, so sweep the rest for object headers instead of
+        # letting a malformed or deeply nested blob hide them.
+        classes += [m.group(1) for m in _PHP_CLASS.finditer(s)]
 
+    classes = [c for c in classes if c]
     a.classes = list(dict.fromkeys(classes))
     a.code_exec_capable = bool(classes)  # object injection needs a POP chain on the server
     if classes:
@@ -169,7 +210,8 @@ _GADGET_KEYWORDS = {
     "commons.beanutils": "Commons-BeanUtils gadget",
     "groovy": "Groovy gadget (MethodClosure / ConvertedClosure)",
     "springframework": "Spring gadget chain",
-    "rome": "ROME (ToStringBean) gadget",
+    "com.sun.syndication": "ROME (ToStringBean) gadget",
+    "com.rometools": "ROME (ToStringBean) gadget",
     "hibernate": "Hibernate gadget",
     "AnnotationInvocationHandler": "JDK AnnotationInvocationHandler (CC/JDK7u21)",
     "JdbcRowSetImpl": "JdbcRowSetImpl JNDI gadget",

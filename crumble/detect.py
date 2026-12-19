@@ -11,10 +11,15 @@ import base64
 import binascii
 import re
 from dataclasses import dataclass, field
-from urllib.parse import unquote
+from urllib.parse import unquote_to_bytes
 
-_B64_RE = re.compile(r"^[A-Za-z0-9+/=_\-\r\n]+$")
-_HEX_RE = re.compile(r"^(0x)?[0-9a-fA-F\r\n ]+$")
+_B64_RE = re.compile(r"^[A-Za-z0-9+/_-]+={0,2}$")
+_HEX_RE = re.compile(r"^(0x)?[0-9a-fA-F]+$")
+_WS_RE = re.compile(r"\s+")
+# A captured form/cookie pair: keep only the value that holds the blob.
+_FIELD_RE = re.compile(
+    r"(?:^|[?&;\s])(?:__VIEWSTATE|javax\.faces\.ViewState|jakarta\.faces\.ViewState)=([^&;\s]+)")
+_MAX_LAYERS = 5
 
 
 @dataclass
@@ -25,52 +30,71 @@ class Normalized:
 
 
 def _try_b64(s: str) -> bytes | None:
-    s2 = s.strip().replace("\n", "").replace("\r", "")
-    if len(s2) < 8 or not _B64_RE.match(s2):
+    """Decode standard or URL-safe base64, with or without its '=' padding."""
+    s = _WS_RE.sub("", s)
+    if len(s) < 8 or not _B64_RE.match(s):
         return None
-    for variant in (s2, s2 + "=" * (-len(s2) % 4)):
-        for fn in (base64.b64decode, base64.urlsafe_b64decode):
-            try:
-                out = fn(variant, validate=False)
-                if len(out) >= 3:
-                    return out
-            except (binascii.Error, ValueError):
-                continue
-    return None
+    s = s.rstrip("=").replace("-", "+").replace("_", "/")
+    try:
+        return base64.b64decode(s + "=" * (-len(s) % 4))
+    except (binascii.Error, ValueError):
+        return None
 
 
 def _try_hex(s: str) -> bytes | None:
-    s2 = s.strip().lower().removeprefix("0x").replace(" ", "").replace("\n", "").replace("\r", "")
-    if len(s2) < 8 or len(s2) % 2 or not _HEX_RE.match(s):
+    s = _WS_RE.sub("", s)
+    if not _HEX_RE.match(s):
         return None
+    s = s.lower().removeprefix("0x")
+    if len(s) < 8 or len(s) % 2:
+        return None
+    return bytes.fromhex(s)
+
+
+def _peel(data: bytes) -> list[tuple[str, bytes]]:
+    """Every decoding that could plausibly apply to `data`, most likely first."""
     try:
-        return bytes.fromhex(s2)
-    except ValueError:
-        return None
-
-
-def normalize(blob: str) -> Normalized:
-    """Peel URL / base64 / hex layers to reach the underlying bytes."""
-    layers: list[str] = []
-    s = blob.strip()
-
+        s = data.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return []  # binary already, so nothing textual left to peel
     if "%" in s:
-        dec = unquote(s)
-        if dec != s:
-            layers.append("url")
-            s = dec.strip()
+        dec = unquote_to_bytes(s)
+        if dec != s.encode():
+            return [("url", dec)]
+    # Hex is also valid base64, so offer both and let detection pick the winner.
+    options = [("hex", _try_hex(s)), ("base64", _try_b64(s))]
+    return [(name, out) for name, out in options if out]
 
-    # Prefer the decode that yields a recognisable binary magic; else first that works.
-    b = _try_b64(s)
-    if b is not None:
-        layers.append("base64")
-        return Normalized(raw_text=blob, data=b, layers=layers)
-    h = _try_hex(s)
-    if h is not None:
-        layers.append("hex")
-        return Normalized(raw_text=blob, data=h, layers=layers)
 
-    return Normalized(raw_text=blob, data=s.encode("latin-1", "replace"), layers=layers or ["raw"])
+def normalize(blob: str | bytes) -> Normalized:
+    """Peel URL / base64 / hex layers until a known format appears."""
+    if isinstance(blob, bytes):
+        data, raw_text = blob, blob.decode("latin-1")
+    else:
+        # Binary read as latin-1 maps 1:1 back to bytes; real text needs UTF-8.
+        raw_text = blob
+        try:
+            data = blob.encode("latin-1")
+        except UnicodeEncodeError:
+            data = blob.encode("utf-8")
+
+    if not _detect_bytes(data)[1]:
+        m = _FIELD_RE.search(raw_text)
+        data = m.group(1).encode("utf-8") if m else data.strip()
+
+    # Breadth-first, so the fewest layers that reveal a format win.
+    queue: list[tuple[bytes, list[str]]] = [(data, [])]
+    fallback: tuple[bytes, list[str]] | None = None
+    while queue:
+        cur, layers = queue.pop(0)
+        if _detect_bytes(cur)[1]:
+            return Normalized(raw_text, cur, layers or ["raw"])
+        if len(layers) < _MAX_LAYERS:
+            for name, out in _peel(cur):
+                queue.append((out, layers + [name]))
+                fallback = fallback or (out, layers + [name])
+    cur, layers = fallback or (data, ["raw"])
+    return Normalized(raw_text, cur, layers)
 
 
 # --- format detection --------------------------------------------------------
@@ -78,21 +102,10 @@ def normalize(blob: str) -> Normalized:
 FORMATS = ("java", "dotnet-viewstate", "dotnet-binaryformatter", "php", "pickle", "ruby-marshal", "node-serialize")
 
 
-def detect(norm: Normalized) -> tuple[str, float, str]:
-    """Return (format, confidence 0-1, one-line reason)."""
-    text = norm.raw_text.strip()
-    data = norm.data
-
-    # --- text-level markers (checked on the original, pre-decode text) ---
-    if "_$$ND_FUNC$$_" in text:
+def _detect_bytes(data: bytes) -> tuple[str, float, str]:
+    """Identify a format from the bytes alone: (format, confidence 0-1, reason)."""
+    if b"_$$ND_FUNC$$_" in data:
         return "node-serialize", 0.97, "contains node-serialize function marker _$$ND_FUNC$$_"
-    if "javax.faces.ViewState" in text or "jakarta.faces.ViewState" in text:
-        return "java", 0.8, "JSF ViewState field — Java serialisation underneath"
-    if text.startswith("__VIEWSTATE") or "__VIEWSTATE=" in text:
-        # value after '=' is the real blob; detection still flags ViewState context
-        return "dotnet-viewstate", 0.75, "ASP.NET __VIEWSTATE field"
-
-    # --- byte magics ---
     if data[:2] == b"\xac\xed":  # 0xACED, then 2-byte version (usually 0x0005)
         return "java", 0.98, "Java serialisation stream magic 0xACED"
     if data[:2] == b"\x04\x08":
@@ -103,13 +116,28 @@ def detect(norm: Normalized) -> tuple[str, float, str]:
         return "dotnet-binaryformatter", 0.9, "BinaryFormatter header 00 01 00 00 00"
 
     # --- PHP serialized (text grammar) ---
-    if re.match(r'^[aOsibdN]:\d', text) or re.match(r'^[aOsibdN]:\d', data[:16].decode("latin-1", "replace")):
+    if re.match(rb"[aOCEsibd]:[-\d]", data):
         return "php", 0.85, "PHP serialize() grammar (O:/a:/s:/…)"
 
     # --- Python pickle (opcode heuristics) ---
-    if data[:1] in (b"\x80",) and len(data) > 1 and data[1] in range(1, 6):
+    if data[:1] == b"\x80" and len(data) > 1 and data[1] in range(2, 6):
         return "pickle", 0.9, f"pickle protocol {data[1]} opcode (0x80)"
-    if data[:1] in (b"(", b"c", b"]", b"}") and data[-1:] == b".":
+    if data[:1] in (b"(", b"c", b"]", b"}") and data.rstrip(b"\r\n")[-1:] == b".":
         return "pickle", 0.6, "pickle text-protocol framing (ends with STOP '.')"
 
     return "unknown", 0.0, "no known serialisation markers"
+
+
+def detect(norm: Normalized) -> tuple[str, float, str]:
+    """Return (format, confidence 0-1, one-line reason)."""
+    found = _detect_bytes(norm.data)
+    if found[1]:
+        return found
+
+    # No byte marker: fall back on the name of the field it was captured from.
+    text = norm.raw_text.strip()
+    if "javax.faces.ViewState" in text or "jakarta.faces.ViewState" in text:
+        return "java", 0.8, "JSF ViewState field — Java serialisation underneath"
+    if text.startswith("__VIEWSTATE") or "__VIEWSTATE=" in text:
+        return "dotnet-viewstate", 0.75, "ASP.NET __VIEWSTATE field"
+    return found

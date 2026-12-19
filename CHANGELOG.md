@@ -1,0 +1,29 @@
+# Changelog
+
+## 0.3.0
+
+Added
+
+- Browser version: paste a blob and get the same verdict, with nothing to install.
+- Test suite, run on every push.
+- `pip install`, so the `crumble` command in the docs now exists.
+- MIT licence.
+
+Fixed
+
+- Base64 without its `=` padding crashed crumble.
+- Hex input was read as base64 and reported as unknown.
+- Blobs wrapped more than once, such as base64 inside base64, weren't unwrapped.
+- A blob was decoded along with its `__VIEWSTATE=` field name, which corrupted it.
+- Pickle: names reused through the memo showed as `?`, and the `INST` opcode's target was missed.
+- PHP: objects nested more than 60 levels deep were skipped without warning. References, enums and custom-serialised objects now parse.
+- Java: any class name containing "rome", such as `Chrome`, was flagged as the ROME gadget.
+- Raw binary piped through stdin could crash crumble.
+
+## 0.2.0
+
+- ViewState MAC and BinaryFormatter assessment.
+
+## 0.1.0
+
+- First version.
