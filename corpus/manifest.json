@@ -1,0 +1,86 @@
+[
+  {
+    "file": "dotnet_binaryformatter.bin",
+    "format": "dotnet-binaryformatter",
+    "severity": "critical",
+    "origin": "synthetic",
+    "description": ".NET BinaryFormatter stream header \u2014 gadget-rich by design."
+  },
+  {
+    "file": "dotnet_viewstate.bin",
+    "format": "dotnet-viewstate",
+    "severity": "high",
+    "origin": "synthetic",
+    "description": "ASP.NET ViewState/LosFormatter graph \u2014 RCE iff MAC off or machineKey known."
+  },
+  {
+    "file": "java_commons_collections.bin",
+    "format": "java",
+    "severity": "critical",
+    "origin": "synthetic",
+    "description": "Java stream naming Commons-Collections InvokerTransformer \u2014 gadget fingerprint (not a live chain)."
+  },
+  {
+    "file": "java_hashmap.bin",
+    "format": "java",
+    "severity": "high",
+    "origin": "java",
+    "description": "Real java.util.HashMap ObjectOutputStream graph \u2014 deserialisation sink, no known gadget."
+  },
+  {
+    "file": "node_serialize_rce.bin",
+    "format": "node-serialize",
+    "severity": "critical",
+    "origin": "synthetic",
+    "description": "node-serialize value with an IIFE \u2014 unserialize() runs it."
+  },
+  {
+    "file": "php_object_injection.bin",
+    "format": "php",
+    "severity": "high",
+    "origin": "php",
+    "description": "PHP serialised object (O:) \u2014 object-injection / POP-chain candidate."
+  },
+  {
+    "file": "php_plain_array.bin",
+    "format": "php",
+    "severity": "low",
+    "origin": "php",
+    "description": "PHP serialize() of a plain array \u2014 no objects, low injection value."
+  },
+  {
+    "file": "pickle_benign.bin",
+    "format": "pickle",
+    "severity": "medium",
+    "origin": "python",
+    "description": "Plain pickle dict, no call opcodes \u2014 unsafe sink but benign payload."
+  },
+  {
+    "file": "pickle_os_system.bin",
+    "format": "pickle",
+    "severity": "critical",
+    "origin": "python",
+    "description": "Pickle whose REDUCE invokes os.system('id') \u2014 arbitrary code on load."
+  },
+  {
+    "file": "pickle_subprocess.bin",
+    "format": "pickle",
+    "severity": "critical",
+    "origin": "python",
+    "description": "Pickle invoking subprocess.getoutput \u2014 RCE class, different sink."
+  },
+  {
+    "file": "ruby_gem_requirement.bin",
+    "format": "ruby-marshal",
+    "severity": "high",
+    "origin": "ruby",
+    "description": "Ruby Marshal naming Gem::Requirement \u2014 known gadget class."
+  },
+  {
+    "file": "ruby_hash.bin",
+    "format": "ruby-marshal",
+    "severity": "medium",
+    "origin": "ruby",
+    "description": "Ruby Marshal of a Hash \u2014 Marshal.load is unsafe on untrusted input."
+  }
+]

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+Added
+
+- Labelled corpus (`corpus/`): 12 samples with a `manifest.json` recording the
+  format and severity crumble should report for each. Python, PHP, Ruby and
+  Java samples are generated from real serialisers by `corpus/generate.py`;
+  the rest are clearly marked `origin: synthetic`.
+- Corpus ground-truth test, run on every push — a regression on any real-world
+  blob now fails CI, not just the hand-written unit samples.
+
 ## 0.3.0
 
 Added

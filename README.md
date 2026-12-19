@@ -102,13 +102,30 @@ whether the format is unsafe by design — not a promise that your target's sink
 reachable. crumble always nudges you to **confirm the sink** deserialises untrusted
 input, because that's the half it can't see.
 
+## Corpus
+
+`corpus/` holds labelled sample blobs with a `manifest.json` recording the
+format and severity crumble is expected to report for each. The Python, PHP,
+Ruby and Java samples are generated from real serialisers; the rest are marked
+`origin: synthetic`. Regenerate them (with whatever runtimes you have) via:
+
+```bash
+python corpus/generate.py
+```
+
+It's the ground truth: `tests/test_corpus.py` runs crumble over the whole
+corpus on every push, so a regression on a real-world blob fails CI. Adding a
+sample for a format or edge case crumble gets wrong is the most useful PR you
+can send.
+
 ## Tests
 
 ```bash
 python -m unittest discover -s tests
 ```
 
-One of them builds a hostile pickle and checks that crumble never runs it.
+One builds a hostile pickle and checks crumble never runs it; another replays
+the entire corpus against its recorded verdicts.
 
 ## Extending
 
