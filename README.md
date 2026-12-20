@@ -1,6 +1,7 @@
 # crumble
 
 [![tests](https://github.com/b1scu1td3stroy3r/crumble/actions/workflows/tests.yml/badge.svg)](https://github.com/b1scu1td3stroy3r/crumble/actions/workflows/tests.yml)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25457172.svg)](https://doi.org/10.5281/zenodo.25457172)
 
 **[Try it in your browser](https://b1scu1td3stroy3r.github.io/crumble/)**: nothing to install, and your blob stays in the tab.
 
