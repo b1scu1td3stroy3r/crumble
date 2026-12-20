@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: If you use crumble in your work, please cite it using these details.
+type: software
+title: "crumble: deserialisation blob triage"
+abstract: >-
+  crumble identifies serialised data from Python, Java, PHP, .NET, Ruby and
+  Node.js, reads its structure and gives a severity verdict. It never
+  deserialises or executes the data.
+authors:
+  - family-names: White
+    given-names: Terry
+    orcid: "https://orcid.org/0009-0001-0580-8717"
+version: 0.4.0
+date-released: "2026-12-20"
+license: MIT
+repository-code: "https://github.com/b1scu1td3stroy3r/crumble"
+url: "https://b1scu1td3stroy3r.github.io/crumble/"
+keywords:
+  - application security
+  - insecure deserialisation
+  - security tools
+  - static analysis
