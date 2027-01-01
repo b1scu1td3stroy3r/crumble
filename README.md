@@ -5,7 +5,7 @@
 
 **[Try it in your browser](https://b1scu1td3stroy3r.github.io/crumble/)**: nothing to install, and your blob stays in the tab.
 
-![crumble identifies a Python pickle that would run a shell command and rates it critical](docs/crumble.gif)
+![crumble identifies a Python pickle that would run a shell command and rates it critical](https://raw.githubusercontent.com/b1scu1td3stroy3r/crumble/master/docs/crumble.gif)
 
 Deserialisation blob triage. Part of the Biscuit family — companion to
 [crumbtrail](https://github.com/b1scu1td3stroy3r/crumbtrail) (crumbtrail flags the
@@ -27,8 +27,10 @@ deliberate step done elsewhere.
 ## Install
 
 ```bash
-pipx install git+https://github.com/b1scu1td3stroy3r/crumble
+pipx install crumble-triage
 ```
+
+The package is called `crumble-triage`, and the command is `crumble`.
 
 Or run it straight from a clone. It's pure standard library, so there's nothing else to install:
 
