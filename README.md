@@ -1,5 +1,11 @@
 # crumble
 
+Found something that looks serialised in a cookie, parameter or request body?
+Paste it in. crumble tells you what it is, what's inside and whether it's worth
+your time. **It never runs the blob.**
+
+It reads Python pickle, PHP, Java, .NET, Ruby and Node.
+
 [![tests](https://github.com/b1scu1td3stroy3r/crumble/actions/workflows/tests.yml/badge.svg)](https://github.com/b1scu1td3stroy3r/crumble/actions/workflows/tests.yml)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25457171.svg)](https://doi.org/10.5281/zenodo.25457171)
 
@@ -7,22 +13,18 @@
 
 ![crumble identifies a Python pickle that would run a shell command and rates it critical](docs/crumble.gif)
 
-Deserialisation blob triage. Part of the Biscuit family — companion to
-[crumbtrail](https://github.com/b1scu1td3stroy3r/crumbtrail) (crumbtrail flags the
-sink; crumble triages the blob you pulled out of it).
+It's for bug bounty, pentests and CTFs, for that moment when you've got a blob and
+need to know if it deserves the next hour.
 
-Paste it a captured serialised blob — from a parameter, cookie, or body — and it
-tells you the **format**, decodes the **structure**, and gives a **triage verdict**:
-is this worth attacking, and roughly how? It turns "that looks serialised" into
-"that one's worth an hour."
+## Is it safe to paste in something hostile?
 
-## Safety line (the whole point of a triage tool)
+Yes. crumble never deserialises or runs the blob, it only reads the bytes. For
+pickle it uses Python's `pickletools.genops`, which lists the instructions without
+carrying them out. [One of the tests](tests/test_crumble.py) builds a hostile
+pickle and checks it never runs.
 
-crumble **never deserialises or executes** the blob, and it **does not generate
-gadget chains**. Every analyzer parses bytes structurally — the Python path uses
-`pickletools.genops`, which disassembles opcodes without running them — so pointing
-it at a hostile blob is safe. Decode and judge; weaponising is a separate,
-deliberate step done elsewhere.
+It doesn't build gadget chains or payloads either. It tells you what you've got,
+and what you do next is up to you.
 
 ## Install
 
@@ -54,8 +56,11 @@ capped at 4 MB once unpacked, so a zip bomb can't take your machine down.
 
 ### Example
 
+This is a real pickle that would run `id` if anything loaded it. Copy it and try it:
+
 ```
-$ crumble 'gASV...'   # a captured pickle
+$ crumble gASVHQAAAAAAAACMBXBvc2l4lIwGc3lzdGVtlJOUjAJpZJSFlFKULg==
+encoding : base64  (40 bytes)
 format   : pickle  (90% — pickle protocol 4 opcode (0x80))
 structure: 15 opcodes; invokes REDUCE; 1 global(s) referenced
 classes  : posix.system
@@ -107,18 +112,17 @@ input, because that's the half it can't see.
 ## Corpus
 
 `corpus/` holds labelled sample blobs with a `manifest.json` recording the
-format and severity crumble is expected to report for each. The Python, PHP,
-Ruby and Java samples are generated from real serialisers; the rest are marked
-`origin: synthetic`. Regenerate them (with whatever runtimes you have) via:
+format and severity crumble is expected to report for each. The Python, PHP and
+Ruby samples and one of the Java ones come from the real serialisers. The rest are
+made by hand and marked `origin: synthetic`. Regenerate them (with whatever
+runtimes you have) via:
 
 ```bash
 python corpus/generate.py
 ```
 
 It's the ground truth: `tests/test_corpus.py` runs crumble over the whole
-corpus on every push, so a regression on a real-world blob fails CI. Adding a
-sample for a format or edge case crumble gets wrong is the most useful PR you
-can send.
+corpus on every push, so if a verdict changes by accident, CI fails.
 
 ## Tests
 
@@ -129,11 +133,23 @@ python -m unittest discover -s tests
 One builds a hostile pickle and checks crumble never runs it; another replays
 the entire corpus against its recorded verdicts.
 
-## Extending
+## Help out
 
-Add a format: a detector branch in `detect.py`, an `analyze_*` in `analyzers.py`
+**Got a blob crumble gets wrong?** [Open an issue](https://github.com/b1scu1td3stroy3r/crumble/issues/new)
+or send a PR that adds it to the corpus. That's the most useful thing you can do.
+Please take out anything private first, like session data or a target's name.
+
+There are also some [good first issues](https://github.com/b1scu1td3stroy3r/crumble/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22),
+each with an example and where to start.
+
+To add a format, you need: a detector branch in `detect.py`, an `analyze_*` in `analyzers.py`
 (return an `Analysis`), a dispatch line, and a verdict branch in `triage.py`.
 Gadget keyword tables live at the top of each analyzer.
 
+## More from the biscuit tin
+
+- [crumbtrail](https://github.com/b1scu1td3stroy3r/crumbtrail) finds the places worth looking at. crumble reads what you pull out of them.
+- [gingernut](https://github.com/b1scu1td3stroy3r/gingernut) replays one user's requests as another, to catch broken access control.
+
 ---
-Read-only analysis only. Use on blobs from systems you're authorised to test.
+Only use it on blobs from systems you're allowed to test.
