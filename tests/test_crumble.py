@@ -1,14 +1,20 @@
 """Tests for crumble. Standard library only: python -m unittest"""
 
 import base64
+import bz2
+import collections
 import gzip
 import io
 import json
+import lzma
 import os
 import pickle
+import runpy
 import subprocess
 import sys
 import tempfile
+import time
+import timeit
 import unittest
 import zlib
 from contextlib import redirect_stdout
@@ -57,7 +63,8 @@ class Compressed(unittest.TestCase):
     HOSTILE = pickle.dumps(Calls(os.system, "id"), 4)
 
     def test_compressed_pickle_is_still_critical(self):
-        packed = {"gzip": gzip.compress(self.HOSTILE), "zlib": zlib.compress(self.HOSTILE)}
+        packed = {"gzip": gzip.compress(self.HOSTILE), "zlib": zlib.compress(self.HOSTILE),
+                  "bz2": bz2.compress(self.HOSTILE), "xz": lzma.compress(self.HOSTILE)}
         for name, data in packed.items():
             for blob, layers in ((data, [name]), (b64(data), ["base64", name]),
                                  (data.hex(), ["hex", name]),
@@ -83,6 +90,22 @@ class Compressed(unittest.TestCase):
             self.fail("no zlib stream ending in whitespace found")
         self.assertEqual(normalize(data).layers, ["zlib"])
 
+    def test_streams_joined_end_to_end_are_all_read(self):
+        # Python's gzip, bz2 and lzma all read straight through the join.
+        first, rest = self.HOSTILE[:9], self.HOSTILE[9:]
+        for name, pack in (("gzip", gzip.compress), ("bz2", bz2.compress), ("xz", lzma.compress)):
+            with self.subTest(name=name):
+                norm, _, verdict = assess(pack(first) + pack(rest))
+                self.assertEqual(norm.layers, [name])
+                self.assertEqual(verdict.severity, "critical")
+        norm, _, _ = assess(gzip.compress(first) + b"\x00" * 9 + gzip.compress(rest))
+        self.assertEqual(norm.data, self.HOSTILE)
+
+    def test_lots_of_tiny_streams_dont_take_forever(self):
+        start = time.monotonic()
+        normalize(gzip.compress(b"a") * 100_000)
+        self.assertLess(time.monotonic() - start, 10)
+
     def test_bomb_is_capped_and_says_so(self):
         bomb = gzip.compress(b"\x00" * (20 * 1024 * 1024))
         norm = normalize(bomb)
@@ -104,6 +127,46 @@ class Compressed(unittest.TestCase):
         norm = normalize(b64(gzip.compress(b"just some text, nothing serialised")))
         self.assertEqual(norm.layers, ["base64", "gzip"])
         self.assertEqual(norm.data, b"just some text, nothing serialised")
+
+
+class SeveralPickles(unittest.TestCase):
+    """One file can hold several pickles, and a program can load them all."""
+
+    HOSTILE = pickle.dumps(Calls(os.system, "id"), 4)
+
+    def severity(self, data):
+        return assess(data)[2].severity
+
+    def test_a_dangerous_one_is_found_wherever_it_is(self):
+        fine = pickle.dumps({"a": 1}, 4)
+        for label, data in {
+            "second": fine + self.HOSTILE,
+            "after one with no header": fine + b"N." + self.HOSTILE,
+            "text protocol": fine + pickle.dumps(Calls(os.system, "id"), 0),
+            "cut short": fine + self.HOSTILE[:-1],
+        }.items():
+            with self.subTest(label):
+                self.assertEqual(self.severity(data), "critical")
+
+    def test_raw_data_after_the_last_one_is_not_a_false_alarm(self):
+        raw = bytes(range(256)) * 20
+        _, analysis, verdict = assess(pickle.dumps({"a": 1}, 2) * 3 + raw)
+        self.assertEqual(verdict.severity, "medium")
+        self.assertIn("3 pickles in a row", analysis.summary)
+        self.assertFalse(analysis.truncated)
+
+
+class DangerousOrNot(unittest.TestCase):
+    def test_plain_python_types_are_not_critical(self):
+        for value in (range(3), {1, 2}, 1j, bytearray(b"x"), collections.defaultdict(list)):
+            for protocol in range(5):
+                with self.subTest(value=value, protocol=protocol):
+                    self.assertNotEqual(assess(pickle.dumps(value, protocol))[2].severity, "critical")
+
+    def test_other_ways_to_run_code_are_critical(self):
+        for fn in (eval, exec, getattr, __import__, runpy.run_path, timeit.timeit):
+            with self.subTest(fn=fn):
+                self.assertEqual(assess(pickle.dumps(Calls(fn, "x")))[2].severity, "critical")
 
 
 class Safety(unittest.TestCase):

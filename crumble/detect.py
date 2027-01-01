@@ -1,7 +1,7 @@
 """Normalise an input blob and identify its serialisation format.
 
-A captured blob arrives wrapped — base64, hex, URL-encoding, gzip, zlib, or several
-layers. `normalize` peels those back to the underlying bytes (keeping the original text
+A captured blob arrives wrapped — base64, hex, URL-encoding, gzip, bz2, xz, zlib, or
+several layers. `normalize` peels those back to the underlying bytes (keeping the original text
 too), and `detect` identifies the format from both text markers and byte magics.
 """
 
@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import bz2
+import lzma
 import re
 import zlib
 from dataclasses import dataclass, field
@@ -59,6 +61,10 @@ def _compression(data: bytes) -> str | None:
     """Name the compression `data` claims to use, going by its header alone."""
     if data[:3] == b"\x1f\x8b\x08":
         return "gzip"
+    if data[:3] == b"BZh" and data[4:10] == b"1AY&SY":
+        return "bz2"
+    if data[:6] == b"\xfd7zXZ\x00":
+        return "xz"
     # zlib: method 8 (deflate), window of 32K or less, header a multiple of 31 (RFC 1950).
     if (len(data) > 2 and data[0] & 0x0F == 8 and data[0] >> 4 <= 7
             and (data[0] << 8 | data[1]) % 31 == 0):
@@ -66,25 +72,53 @@ def _compression(data: bytes) -> str | None:
     return None
 
 
+def _unpacker(name: str):
+    if name == "bz2":
+        return bz2.BZ2Decompressor()
+    if name == "xz":
+        # The file says how much memory it wants, so don't take its word for it.
+        return lzma.LZMADecompressor(memlimit=128 * 1024 * 1024)
+    return zlib.decompressobj(wbits=47)  # 32 + 15: accept a gzip or zlib header
+
+
 def _try_inflate(data: bytes) -> tuple[str, bytes] | None:
-    """Unpack gzip or zlib, never producing more than _MAX_INFLATED bytes."""
+    """Unpack gzip, bz2, xz or zlib, never producing more than _MAX_INFLATED bytes."""
     name = _compression(data)
     if not name:
         return None
-    unpacker = zlib.decompressobj(wbits=47)  # 32 + 15: accept either header
-    try:
-        out = unpacker.decompress(data, _MAX_INFLATED)
-    except zlib.error:
-        return None
+    out = bytearray()
+    finished = False
+    pos = 0
+    # These formats can be glued end to end, and Python reads straight through the
+    # joins. Stopping at the first one would hide whatever comes after it.
+    while len(out) < _MAX_INFLATED:
+        unpacker, finished, size = _unpacker(name), False, 512
+        try:
+            # Feed it in growing pieces, so lots of tiny streams don't each copy the rest.
+            while not unpacker.eof and pos < len(data) and len(out) < _MAX_INFLATED:
+                piece = data[pos:pos + size]
+                out += unpacker.decompress(piece, _MAX_INFLATED - len(out))
+                pos += len(piece)
+                size *= 2
+        except (zlib.error, lzma.LZMAError, OSError, EOFError, MemoryError):
+            break
+        finished = unpacker.eof
+        if not finished or name == "zlib":
+            break
+        pos -= len(unpacker.unused_data)
+        while data[pos:pos + 1] == b"\x00":  # padding is allowed between them
+            pos += 1
+        if _compression(data[pos:pos + 10]) != name:
+            break
     if not out:
         return None
-    if unpacker.eof:
-        return name, out
     if len(out) >= _MAX_INFLATED:
-        return f"{name} (first {_MAX_INFLATED // 1024 // 1024} MB only)", out
-    # Ran out of input. gzip's magic is strong enough to trust a cut-off capture;
+        return f"{name} (first {_MAX_INFLATED // 1024 // 1024} MB only)", bytes(out)
+    if finished:
+        return name, bytes(out)
+    # Ran out of input. The others start with enough to trust a cut-off capture;
     # zlib's two-byte header turns up by chance, so insist on a complete stream.
-    return (f"{name} (cut short)", out) if name == "gzip" else None
+    return (f"{name} (cut short)", bytes(out)) if name != "zlib" else None
 
 
 def _peel(data: bytes) -> list[tuple[str, bytes]]:
@@ -106,7 +140,7 @@ def _peel(data: bytes) -> list[tuple[str, bytes]]:
 
 
 def normalize(blob: str | bytes) -> Normalized:
-    """Peel URL / base64 / hex / gzip / zlib layers until a known format appears."""
+    """Peel URL / base64 / hex / compressed layers until a known format appears."""
     if isinstance(blob, bytes):
         data, raw_text = blob, blob.decode("latin-1")
     else:
@@ -135,7 +169,7 @@ def normalize(blob: str | bytes) -> Normalized:
             for name, out in _peel(cur):
                 queue.append((out, layers + [name]))
                 # Unpacking cleanly is proof, where hex and base64 are only guesses.
-                if fallback is None or name.startswith(("gzip", "zlib")):
+                if fallback is None or name.startswith(("gzip", "bz2", "xz", "zlib")):
                     fallback = (out, layers + [name])
     cur, layers = fallback or (data, ["raw"])
     return Normalized(raw_text, cur, layers)
