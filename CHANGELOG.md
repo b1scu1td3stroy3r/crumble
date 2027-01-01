@@ -8,6 +8,7 @@ Added
   gzip over pickle gets a real verdict instead of "unknown". Each layer is capped
   at 4 MB once unpacked, so a zip bomb can't exhaust memory.
 - Two compressed samples in the corpus.
+- On PyPI: `pipx install crumble-triage`.
 
 ## 0.4.0
 

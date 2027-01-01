@@ -14,7 +14,10 @@ dependencies = []
 dynamic = ["version"]
 
 [project.urls]
-Homepage = "https://github.com/b1scu1td3stroy3r/crumble"
+Homepage = "https://b1scu1td3stroy3r.github.io/crumble/"
+Source = "https://github.com/b1scu1td3stroy3r/crumble"
+Changelog = "https://github.com/b1scu1td3stroy3r/crumble/blob/master/CHANGELOG.md"
+Issues = "https://github.com/b1scu1td3stroy3r/crumble/issues"
 
 [project.scripts]
 crumble = "crumble.cli:main"

@@ -11,7 +11,7 @@ It reads Python pickle, PHP, Java, .NET, Ruby and Node.
 
 **[Try it in your browser](https://b1scu1td3stroy3r.github.io/crumble/)**: nothing to install, and your blob stays in the tab.
 
-![crumble identifies a Python pickle that would run a shell command and rates it critical](docs/crumble.gif)
+![crumble identifies a Python pickle that would run a shell command and rates it critical](https://raw.githubusercontent.com/b1scu1td3stroy3r/crumble/master/docs/crumble.gif)
 
 It's for bug bounty, pentests and CTFs, for that moment when you've got a blob and
 need to know if it deserves the next hour.
@@ -29,8 +29,10 @@ and what you do next is up to you.
 ## Install
 
 ```bash
-pipx install git+https://github.com/b1scu1td3stroy3r/crumble
+pipx install crumble-triage
 ```
+
+The package is called `crumble-triage`, and the command is `crumble`.
 
 Or run it straight from a clone. It's pure standard library, so there's nothing else to install:
 
