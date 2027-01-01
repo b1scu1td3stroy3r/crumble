@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Added
+
+- gzip and zlib layers are unpacked, so a compressed blob such as base64 over
+  gzip over pickle gets a real verdict instead of "unknown". Each layer is capped
+  at 4 MB once unpacked, so a zip bomb can't exhaust memory.
+- Two compressed samples in the corpus.
+
 ## 0.4.0
 
 Added

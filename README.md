@@ -48,8 +48,9 @@ echo '<blob>' | crumble -             # from stdin
 crumble '<viewstate>' --generator CA0B0334 --json
 ```
 
-Input can be base64 / hex / URL-encoded or raw — crumble peels the layers first
-and tells you which it found.
+Input can be base64 / hex / URL-encoded, gzip / zlib compressed, or raw — crumble
+peels the layers first and tells you which it found. Each compressed layer is
+capped at 4 MB once unpacked, so a zip bomb can't take your machine down.
 
 ### Example
 

@@ -5,7 +5,8 @@
     echo '<blob>' | crumble -        # from stdin
     crumble '<viewstate>' --generator CA0B0334 --json
 
-Input may be base64 / hex / URL-encoded or raw; crumble peels it first.
+Input may be base64 / hex / URL-encoded, gzip / zlib compressed, or raw; crumble
+peels it first.
 """
 
 from __future__ import annotations
