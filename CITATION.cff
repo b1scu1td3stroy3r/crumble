@@ -10,7 +10,7 @@ authors:
   - family-names: White
     given-names: Terry
     orcid: "https://orcid.org/0009-0001-0580-8717"
-version: 0.5.0
+version: 0.6.0
 doi: 10.5281/zenodo.25457171
 date-released: "2027-01-01"
 license: MIT
