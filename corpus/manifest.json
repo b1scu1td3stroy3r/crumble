@@ -56,6 +56,13 @@
     "description": "Plain pickle dict, no call opcodes \u2014 unsafe sink but benign payload."
   },
   {
+    "file": "pickle_gzip_base64.bin",
+    "format": "pickle",
+    "severity": "critical",
+    "origin": "python",
+    "description": "The os.system pickle, gzipped then base64-encoded \u2014 compression must not hide it."
+  },
+  {
     "file": "pickle_os_system.bin",
     "format": "pickle",
     "severity": "critical",
@@ -68,6 +75,13 @@
     "severity": "critical",
     "origin": "python",
     "description": "Pickle invoking subprocess.getoutput \u2014 RCE class, different sink."
+  },
+  {
+    "file": "pickle_zlib.bin",
+    "format": "pickle",
+    "severity": "critical",
+    "origin": "python",
+    "description": "The os.system pickle, zlib-compressed."
   },
   {
     "file": "ruby_gem_requirement.bin",

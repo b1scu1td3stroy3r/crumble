@@ -24,12 +24,14 @@ skipped with a note, and their samples fall back to a committed copy if present.
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import os
 import pickle
 import shutil
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -94,6 +96,13 @@ def gen_python() -> None:
     add("pickle_subprocess", pickle.dumps(_Call(subprocess.getoutput, "whoami"), 4),
         fmt="pickle", severity="critical", origin="python",
         desc="Pickle invoking subprocess.getoutput — RCE class, different sink.")
+    hostile = pickle.dumps(_Call(os.system, "id"), 4)
+    add("pickle_gzip_base64", base64.b64encode(gzip.compress(hostile, mtime=0)),
+        fmt="pickle", severity="critical", origin="python",
+        desc="The os.system pickle, gzipped then base64-encoded — compression must not hide it.")
+    add("pickle_zlib", zlib.compress(hostile),
+        fmt="pickle", severity="critical", origin="python",
+        desc="The os.system pickle, zlib-compressed.")
 
 
 def gen_php() -> None:

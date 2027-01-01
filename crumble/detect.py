@@ -1,7 +1,7 @@
 """Normalise an input blob and identify its serialisation format.
 
-A captured blob arrives wrapped — base64, hex, URL-encoding, or several layers.
-`normalize` peels those back to the underlying bytes (keeping the original text
+A captured blob arrives wrapped — base64, hex, URL-encoding, gzip, zlib, or several
+layers. `normalize` peels those back to the underlying bytes (keeping the original text
 too), and `detect` identifies the format from both text markers and byte magics.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+import zlib
 from dataclasses import dataclass, field
 from urllib.parse import unquote_to_bytes
 
@@ -20,6 +21,9 @@ _WS_RE = re.compile(r"\s+")
 _FIELD_RE = re.compile(
     r"(?:^|[?&;\s])(?:__VIEWSTATE|javax\.faces\.ViewState|jakarta\.faces\.ViewState)=([^&;\s]+)")
 _MAX_LAYERS = 5
+# Ceiling on what one compressed layer may unpack to, so a zip bomb can't eat the
+# machine. Far bigger than any real blob.
+_MAX_INFLATED = 4 * 1024 * 1024
 
 
 @dataclass
@@ -51,8 +55,43 @@ def _try_hex(s: str) -> bytes | None:
     return bytes.fromhex(s)
 
 
+def _compression(data: bytes) -> str | None:
+    """Name the compression `data` claims to use, going by its header alone."""
+    if data[:3] == b"\x1f\x8b\x08":
+        return "gzip"
+    # zlib: method 8 (deflate), window of 32K or less, header a multiple of 31 (RFC 1950).
+    if (len(data) > 2 and data[0] & 0x0F == 8 and data[0] >> 4 <= 7
+            and (data[0] << 8 | data[1]) % 31 == 0):
+        return "zlib"
+    return None
+
+
+def _try_inflate(data: bytes) -> tuple[str, bytes] | None:
+    """Unpack gzip or zlib, never producing more than _MAX_INFLATED bytes."""
+    name = _compression(data)
+    if not name:
+        return None
+    unpacker = zlib.decompressobj(wbits=47)  # 32 + 15: accept either header
+    try:
+        out = unpacker.decompress(data, _MAX_INFLATED)
+    except zlib.error:
+        return None
+    if not out:
+        return None
+    if unpacker.eof:
+        return name, out
+    if len(out) >= _MAX_INFLATED:
+        return f"{name} (first {_MAX_INFLATED // 1024 // 1024} MB only)", out
+    # Ran out of input. gzip's magic is strong enough to trust a cut-off capture;
+    # zlib's two-byte header turns up by chance, so insist on a complete stream.
+    return (f"{name} (cut short)", out) if name == "gzip" else None
+
+
 def _peel(data: bytes) -> list[tuple[str, bytes]]:
     """Every decoding that could plausibly apply to `data`, most likely first."""
+    inflated = _try_inflate(data)
+    if inflated:
+        return [inflated]
     try:
         s = data.decode("ascii").strip()
     except UnicodeDecodeError:
@@ -67,7 +106,7 @@ def _peel(data: bytes) -> list[tuple[str, bytes]]:
 
 
 def normalize(blob: str | bytes) -> Normalized:
-    """Peel URL / base64 / hex layers until a known format appears."""
+    """Peel URL / base64 / hex / gzip / zlib layers until a known format appears."""
     if isinstance(blob, bytes):
         data, raw_text = blob, blob.decode("latin-1")
     else:
@@ -80,7 +119,10 @@ def normalize(blob: str | bytes) -> Normalized:
 
     if not _detect_bytes(data)[1]:
         m = _FIELD_RE.search(raw_text)
-        data = m.group(1).encode("utf-8") if m else data.strip()
+        if m:
+            data = m.group(1).encode("utf-8")
+        elif not _compression(data):  # a checksum can end in a whitespace byte
+            data = data.strip()
 
     # Breadth-first, so the fewest layers that reveal a format win.
     queue: list[tuple[bytes, list[str]]] = [(data, [])]
@@ -92,7 +134,9 @@ def normalize(blob: str | bytes) -> Normalized:
         if len(layers) < _MAX_LAYERS:
             for name, out in _peel(cur):
                 queue.append((out, layers + [name]))
-                fallback = fallback or (out, layers + [name])
+                # Unpacking cleanly is proof, where hex and base64 are only guesses.
+                if fallback is None or name.startswith(("gzip", "zlib")):
+                    fallback = (out, layers + [name])
     cur, layers = fallback or (data, ["raw"])
     return Normalized(raw_text, cur, layers)
 

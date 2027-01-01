@@ -1,6 +1,7 @@
 """Tests for crumble. Standard library only: python -m unittest"""
 
 import base64
+import gzip
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from contextlib import redirect_stdout
 from pathlib import Path
 from urllib.parse import quote
@@ -47,6 +49,61 @@ NODE = '{"x":"_$$ND_FUNC$$_function (){ return 1 }()"}'
 VIEWSTATE = b"\xff\x01\x0f\x05\x0a" + b"x" * 80
 BINARYFORMATTER = b"\x00\x01\x00\x00\x00\xff\xff\xff\xff\x01\x00\x00\x00\x00\x00\x00\x00"
 RUBY = b"\x04\x08o:\x15Gem::Requirement\x00"
+
+
+class Compressed(unittest.TestCase):
+    """gzip and zlib layers are unpacked, within a limit."""
+
+    HOSTILE = pickle.dumps(Calls(os.system, "id"), 4)
+
+    def test_compressed_pickle_is_still_critical(self):
+        packed = {"gzip": gzip.compress(self.HOSTILE), "zlib": zlib.compress(self.HOSTILE)}
+        for name, data in packed.items():
+            for blob, layers in ((data, [name]), (b64(data), ["base64", name]),
+                                 (data.hex(), ["hex", name]),
+                                 (quote(b64(data), safe=""), ["url", "base64", name])):
+                with self.subTest(layers=layers):
+                    norm, analysis, verdict = assess(blob)
+                    self.assertEqual(norm.layers, layers)
+                    self.assertEqual(analysis.format, "pickle")
+                    self.assertEqual(verdict.severity, "critical")
+
+    def test_base64_inside_gzip(self):
+        norm, _, verdict = assess(gzip.compress(b64(self.HOSTILE).encode()))
+        self.assertEqual(norm.layers, ["gzip", "base64"])
+        self.assertEqual(verdict.severity, "critical")
+
+    def test_trailing_whitespace_byte_is_part_of_the_checksum(self):
+        # Stripping raw input would eat the last byte of these streams.
+        for n in range(256):
+            data = zlib.compress(b"\x80\x04N." + bytes([n]))
+            if data[-1:].isspace():
+                break
+        else:
+            self.fail("no zlib stream ending in whitespace found")
+        self.assertEqual(normalize(data).layers, ["zlib"])
+
+    def test_bomb_is_capped_and_says_so(self):
+        bomb = gzip.compress(b"\x00" * (20 * 1024 * 1024))
+        norm = normalize(bomb)
+        self.assertEqual(len(norm.data), 4 * 1024 * 1024)
+        self.assertEqual(norm.layers, ["gzip (first 4 MB only)"])
+
+    def test_cut_off_gzip_is_read_as_far_as_it_goes(self):
+        data = gzip.compress(self.HOSTILE)[:-8]  # no checksum or length
+        norm, _, verdict = assess(data)
+        self.assertEqual(norm.layers, ["gzip (cut short)"])
+        self.assertEqual(verdict.severity, "critical")
+
+    def test_corrupt_or_lookalike_data_is_left_alone(self):
+        for data in (b"\x1f\x8b\x08" + b"\xff" * 20, b"x\x9c" + b"\xff" * 20, b"x^2 + y^2"):
+            with self.subTest(data=data):
+                self.assertEqual(normalize(data).layers, ["raw"])
+
+    def test_unknown_contents_still_report_the_compression(self):
+        norm = normalize(b64(gzip.compress(b"just some text, nothing serialised")))
+        self.assertEqual(norm.layers, ["base64", "gzip"])
+        self.assertEqual(norm.data, b"just some text, nothing serialised")
 
 
 class Safety(unittest.TestCase):
