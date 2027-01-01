@@ -74,6 +74,12 @@ VERDICT [CRITICAL] Python pickle that invokes a dangerous global — arbitrary c
 next     : If the server unpickles this input, it's RCE. Confirm the sink deserialises untrusted data.
 ```
 
+## Check pull requests automatically
+
+[crumble check](https://github.com/marketplace/actions/crumble-check) is a GitHub Action that
+runs crumble on the files in a pull request. It leaves one comment saying what it found, and
+fails the check if something is critical.
+
 ## Formats
 
 | format | detection | what it decodes | exploitability signal |
