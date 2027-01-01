@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Added
+
+- bz2 and xz layers are unpacked, with the same 4 MB limit as gzip and zlib.
+
+Fixed
+
+- Only the first pickle in a file was read, so a harmless one could hide a
+  dangerous one after it. Every pickle is read now.
+- Only the first part was read when gzip files were joined end to end.
+- Ordinary pickles that use a plain Python type, such as `range`, `set` or
+  `defaultdict(list)`, were rated critical. They're now rated high, like other
+  pickles that build objects.
+- `runpy`, `marshal`, `timeit`, `webbrowser` and other modules that can run code
+  are now treated as dangerous, and so are their submodules.
+
 ## 0.5.0
 
 Added

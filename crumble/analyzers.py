@@ -8,6 +8,7 @@ actually exploitable, not just present).
 
 from __future__ import annotations
 
+import io
 import pickletools
 import re
 from dataclasses import dataclass, field
@@ -35,26 +36,46 @@ _PICKLE_STRING_OPS = {
     "SHORT_BINSTRING", "BINSTRING", "STRING", "BINBYTES", "SHORT_BINBYTES",
 }
 _PICKLE_CALL_OPS = {"REDUCE", "INST", "OBJ", "NEWOBJ", "NEWOBJ_EX", "BUILD"}
+# Matched on the top-level package, so importlib.util counts as importlib.
 _DANGER_MODULES = {
-    "os", "posix", "nt", "subprocess", "socket", "shutil", "pty", "commands",
-    "platform", "ctypes", "sys", "builtins", "__builtin__", "importlib", "pickle",
+    "os", "posix", "nt", "subprocess", "_posixsubprocess", "socket", "shutil", "pty",
+    "commands", "platform", "ctypes", "sys", "builtins", "__builtin__", "importlib",
+    "pickle", "_pickle", "cPickle", "marshal", "runpy", "code", "codeop", "webbrowser",
+    "pip", "pdb", "bdb", "timeit", "profile", "cProfile", "trace", "pydoc", "doctest",
 }
 _DANGER_NAMES = {
     "system", "popen", "exec", "eval", "call", "check_output", "check_call",
     "Popen", "spawn", "spawnl", "spawnv", "run", "getattr", "__import__",
     "compile", "open", "load", "loads", "fromstring", "connect",
+    "run_path", "run_module", "runstring", "methodcaller", "urlopen", "urlretrieve",
 }
+# Plain types from builtins. Ordinary pickles use these all the time, and making
+# one doesn't run anything.
+_SAFE_BUILTINS = {
+    "object", "list", "dict", "set", "frozenset", "tuple", "int", "long", "float",
+    "complex", "bool", "str", "unicode", "bytes", "bytearray", "range", "xrange", "slice",
+}
+_MAX_PICKLES = 100_000
 
 
-def analyze_pickle(data: bytes) -> Analysis:
-    a = Analysis(format="pickle")
+def _dangerous(mod: str, name: str) -> bool:
+    if mod in ("builtins", "__builtin__") and name in _SAFE_BUILTINS:
+        return False
+    return mod.split(".")[0] in _DANGER_MODULES or name in _DANGER_NAMES
+
+
+def _read_pickle(stream: io.BytesIO) -> tuple[list[str], list[tuple[str, str]], bool]:
+    """List one pickle's opcodes and callables, leaving `stream` just after it.
+
+    The last value is False if it broke off before the end.
+    """
     opcodes: list[str] = []
     callables: list[tuple[str, str]] = []
     pushes: list[str] = []  # recent string pushes, for STACK_GLOBAL pairing
     memo: dict[int, str | None] = {}  # pickle reuses repeated strings via its memo
     last: str | None = None  # value just pushed, if it was a string
     try:
-        for op, arg, _pos in pickletools.genops(data):
+        for op, arg, _pos in pickletools.genops(stream):
             name = op.name
             opcodes.append(name)
             if name in _PICKLE_STRING_OPS and isinstance(arg, (str, bytes)):
@@ -83,17 +104,43 @@ def analyze_pickle(data: bytes) -> Analysis:
                 mod = pushes.pop() if pushes else "?"
                 callables.append((mod, nm))
     except Exception:
-        a.truncated = True
+        return opcodes, callables, False
+    return opcodes, callables, True
+
+
+def analyze_pickle(data: bytes) -> Analysis:
+    a = Analysis(format="pickle")
+    stream = io.BytesIO(data)
+    opcodes, callables, complete = _read_pickle(stream)
+    a.truncated = not complete
+
+    # One file can hold several pickles, one after another, and a program can load
+    # them all. Older PyTorch files work this way, with raw numbers after the last.
+    count = seen = 1
+    while complete and stream.tell() < len(data):
+        if seen >= _MAX_PICKLES:
+            a.notes.append(f"only the first {_MAX_PICKLES:,} pickles were read")
+            break
+        start = stream.tell()
+        marked = data[start:start + 1] == b"\x80" and data[start + 1:start + 2] in (b"\x02", b"\x03", b"\x04", b"\x05")
+        ops, found, complete = _read_pickle(stream)
+        seen += 1
+        # Leftover bytes can look a bit like a pickle, so only count what's clearly one.
+        # Keep going past anything else that's complete, as the next could be the bad one.
+        if any(_dangerous(m, n) for m, n in found) or (complete and (marked or found)):
+            count += 1
+            opcodes += ops
+            callables += found
 
     a.classes = [f"{m}.{n}" if n else m for m, n in callables]
     a.code_exec_capable = any(o in _PICKLE_CALL_OPS for o in opcodes)
-    for mod, nm in callables:
-        if mod in _DANGER_MODULES or nm in _DANGER_NAMES:
-            a.danger.append(f"references {mod}.{nm}")
+    a.danger = [f"references {m}.{n}" for m, n in callables if _dangerous(m, n)]
     invoke = sorted({o for o in opcodes if o in _PICKLE_CALL_OPS})
     a.summary = (f"{len(opcodes)} opcodes; "
                  f"{'invokes ' + ', '.join(invoke) if invoke else 'no call opcodes'}; "
                  f"{len(a.classes)} global(s) referenced")
+    if count > 1:
+        a.summary = f"{count} pickles in a row; {a.summary}"
     if a.code_exec_capable and a.danger:
         a.danger.insert(0, "call opcode + dangerous global = arbitrary code on load")
     if a.truncated:
